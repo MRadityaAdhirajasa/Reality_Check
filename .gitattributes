@@ -1,0 +1,4 @@
+# Normalisasi line-ending: teks pakai LF di repo, biner dibiarkan apa adanya
+* text=auto
+*.webp binary
+*.png binary

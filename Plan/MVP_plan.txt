@@ -1,0 +1,38 @@
+🎯 Definisi MVP (Minimum Viable Product)Tujuan MVP ini adalah memastikan fungsi inti berjalan tanpa fitur tambahan yang memperumit kode di awal.
+- Fungsi: Pelacakan durasi 1 aplikasi (misal: TikTok) dan memunculkan notifikasi jika sudah melewati 30 menit.
+- UI: Satu layar sederhana untuk mengaktifkan pelacakan dan memasukkan nama paket aplikasi.
+- Target: membuktikan bahwa UsageStatsManager bekerja dengan benar di perangkat.
+
+🏗️ Blueprint Pengembangan (Phased Plan)Fase 1: The Foundation & Sentinel 
+- Fokus pada perizinan sistem dan pembacaan data penggunaan aplikasi.
+- Setup Project: Inisialisasi Android Studio dengan Jetpack Compose.
+- System Access: Mengimplementasikan logika permintaan izin PACKAGE_USAGE_STATS. Ini adalah bagian paling krusial.
+- Tracking Engine: Membuat Background Service ringan yang mengecek durasi penggunaan aplikasi tertentu setiap 2 atau 5 menit.
+- Basic Notification: Memicu notifikasi standar Android saat limit tercapai.
+
+Fase 2: The Daily Warden 
+- Mengintegrasikan fitur rutinitas harian yang diinginkan.
+- Database (Room): Membangun tabel untuk menyimpan jadwal rutin (Weekdays vs Weekend).
+- Alarm Logic: Menggunakan AlarmManager untuk memicu pengingat tugas sesuai jam yang ditentukan.
+- Customization: Menambahkan fitur agar teks notifikasi bisa diubah sesuai keinginan (saatnya menulis kata-kata sarkastik).
+- Sound & Vibration: Mengatur agar notifikasi tugas rutin memiliki nada dering yang berbeda dari notifikasi biasa.
+
+Fase 3: The Optimization & Polish Memastikan aplikasi tidak "membunuh" baterai dan memiliki tampilan yang layak.
+- Battery Tuning: Mengoptimalkan pengecekan agar hanya berjalan saat layar menyala.
+- UI/UX: Mempercantik tampilan daftar tugas menggunakan Jetpack Compose (agar tidak malas membukanya).
+- Multiple App Support: Menambahkan fitur untuk memilih lebih dari satu aplikasi media sosial yang ingin dipantau.
+- Auto-Reset: Menggunakan WorkManager untuk membersihkan hitungan screentime setiap tengah malam.
+
+Fase 4: Refinement & Security Menangani kasus-kasus khusus (Edge Cases).
+- Persistence: Memastikan aplikasi otomatis berjalan kembali jika HP melakukan restart.
+- Snooze Logic: Menambahkan logika pengingat berulang jika tugas rutin belum ditandai "Selesai".
+- Final Testing: Menguji apakah alarm tetap berbunyi saat HP dalam mode hemat daya.
+
+📋 Tabel Perencanaan Teknis
+Komponen-Teknologi-Keterangan
+Bahasa-Kotlin-Standar modern Android.
+UI-Jetpack Compose-Cepat didevelop, mudah dikustomisasi.
+Storage-Room Database-Penyimpanan lokal jadwal dan limit.
+Tracking-UsageStatsManager-Mengambil data "menit" penggunaan aplikasi.
+Scheduler-AlarmManager-Untuk alarm tugas rutin yang tepat waktu.
+Background-WorkManager-Untuk reset data harian secara efisien.

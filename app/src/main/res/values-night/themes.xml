@@ -1,0 +1,4 @@
+<resources>
+    <!-- ponytail: dark mode belum didesain (design system = flat putih); samakan dengan light -->
+    <style name="Theme.Reality_Check" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

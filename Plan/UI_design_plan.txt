@@ -1,0 +1,96 @@
+Desain aplikasi manajemen waktu Anda dengan gaya Minimalist Flat Design. Fokus utama dari desain ini adalah fungsionalitas murni dan ketenangan visual untuk membantu Anda tetap fokus tanpa gangguan elemen yang tidak perlu.
+
+Sorotan Desain:
+Dashboard Modern: Tata letak yang bersih menyerupai majalah arsitektur dengan jam digital besar dan ringkasan penggunaan aplikasi yang tegas.
+Pemantau Screentime: Daftar aplikasi yang lugas dengan kartu bergaris tepi tipis. Saya juga menyertakan bottom sheet untuk pengaturan batas waktu dan pesan kustom sarkastik Anda.
+Rutinitas Harian: Sistem tab minimalis untuk memisahkan jadwal hari kerja dan akhir pekan, lengkap dengan indikator tugas yang sudah selesai (strikethrough).
+Sistem Notifikasi: Mengadaptasi gaya notifikasi sistem Android yang flat, memberikan kesan integrasi yang mulus dan efisien.
+Desain ini menggunakan font Inter untuk keterbacaan maksimal dan palet warna monokromatik dengan aksen merah/oranye hanya untuk elemen kritis atau peringatan.
+
+Berikut adalah cetak biru Design UI minimalis untuk aplikasi:
+
+🎨 Palet Warna & Tipografi (Global Style)
+Warna Utama (Background): Putih Bersih (#FFFFFF) atau Abu-abu Sangat Terang (#F8F9FA).
+
+Warna Aksen 1 (Primary): Hitam Pekat (#1A1A1A) atau Biru Navy Gelap (#1E293B) untuk teks utama dan tombol penting.
+
+Warna Aksen 2 (Warning): Merah Terbakar (#EF4444) atau Oranye Tomat (#F97316) — hanya digunakan untuk batas waktu screentime dan tombol hapus.
+
+Tipografi: Font Sans-Serif yang bersih dan modern seperti Inter atau Roboto. Ukuran teks kontras (sangat besar untuk angka, sangat kecil dan tipis untuk keterangan).
+
+📱 Rincian UI per Fitur
+1. Halaman Utama (Dashboard / Rumah Utama)
+Halaman pertama yang Mas lihat saat membuka aplikasi. Desainnya dibuat sangat bersih, menyerupai majalah arsitektur minimalis.
+
+Bagian Atas (Header):
+
+Teks sapaan kecil di pojok kiri: "Halo, Mas."
+
+Di bawahnya, jam digital berukuran besar dengan font tebal (Bold).
+
+Bagian Tengah (Screentime Quick Overview):
+
+Kotak (Card) berbentuk persegi panjang tanpa bayangan, hanya menggunakan garis tepi tipis (border 1dp) warna abu-abu.
+
+Di dalamnya terdapat daftar 2-3 aplikasi yang paling sering Mas buka hari ini (misal: TikTok, Instagram) beserta durasinya. Contoh: TikTok — 24 / 30 Menit.
+
+Bagian Bawah (Next Task):
+
+Sebuah teks penunjuk: "Tugas Terdekat: Belajar Kotlin (08:00 WIB)".
+
+2. Fitur 1: Manajemen Pemantau Screentime
+Halaman tempat Mas mendaftarkan "aplikasi nakal" yang ingin diawasi.
+
+Daftar Aplikasi (List View):
+
+Setiap baris aplikasi hanya berisi: Ikon aplikasi (berbentuk flat lingkaran), Nama Aplikasi, dan teks durasi batas waktu (misal: 30m).
+
+Tidak ada tombol dekoratif. Jika Mas ingin mengubah batas waktu atau pesan kustom, Mas cukup mengetuk (tap) baris tersebut.
+
+Halaman Detail / Edit Limit (Bottom Sheet / Pop-up Flat):
+
+Saat diketuk, muncul panel dari bawah berwarna putih solid.
+
+Input Batas Waktu: Kolom teks sederhana tempat Mas mengetik angka (tanpa panah scroll yang rumit).
+
+Input Pesan Kustom: Kotak teks polos untuk mengetik kalimat sarkastik Mas. Di bawahnya ada tombol flat berwarna hitam solid bertuliskan "Simpan".
+
+3. Fitur 2: Pengingat Rutinitas Harian (Daily Routine)
+Halaman ini menggunakan sistem tab minimalis untuk memisahkan antara Weekdays dan Weekend.
+
+Peralihan Tab (Toggle):
+
+Dua teks sederhana di bagian atas: Weekdays | Weekend. Tab yang aktif akan berwarna hitam tebal, yang tidak aktif berwarna abu-abu pudar.
+
+Daftar Tugas (Task List):
+
+Setiap tugas direpresentasikan oleh baris yang longgar (spacious).
+
+Di sebelah kiri: Jam pelaksanaan dengan font besar dan tegas (cth: 07:30).
+
+Di sebelah kanan: Nama tugas dan sub-keterangan kecil.
+
+Mekanisme Selesai (Check-off): Cukup sebuah kotak kosong persegi di ujung kanan. Jika diketuk, kotak tersebut akan terisi warna hitam pekat dan teks tugas akan berubah menjadi abu-abu pudar dengan garis coret tipis (strikethrough).
+
+4. Fitur 3: Notifikasi & Alarm (Sistem Interupsi)
+Karena Mas meminta hanya menggunakan notifikasi sistem (bukan overlay layar), kita memaksimalkan desain bawaan Android agar tetap terlihat flat dan fungsional.
+
+Notifikasi Peringatan Screentime:
+
+Judul: "Waktu Habis, Mas." (Atau pesan kustom sarkastik Mas).
+
+Konten: "Mas sudah membuka TikTok selama 30 menit hari ini."
+
+Tombol Aksi (Action Button): Satu tombol flat di bawah notifikasi: Tutup Aplikasi.
+
+Notifikasi Pengingat Tugas Rutin (Mode Alarm):
+
+Notifikasi ini akan muncul di bagian paling atas (High Priority) disertai getar/nada dering.
+
+Judul: "Saatnya: [Nama Tugas Mas]"
+
+Tombol Aksi: Menyediakan dua pilihan tombol flat:
+
+Selesai (Akan langsung memperbarui database menjadi Completed).
+
+Tunda 5 Menit (Fitur snooze jika Mas sedang di kamar mandi).

@@ -1,0 +1,4 @@
+<resources>
+    <!-- UI digambar penuh oleh Compose; theme cukup platform polos tanpa action bar -->
+    <style name="Theme.Reality_Check" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>
