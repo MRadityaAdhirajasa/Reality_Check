@@ -132,11 +132,15 @@ class TrackingService : Service() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE
         )
+        val openApp = PendingIntent.getActivity(
+            this, 2, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        )
         val notif = Notification.Builder(this).apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setChannelId(CHANNEL_LIMIT)
             setSmallIcon(android.R.drawable.ic_dialog_alert)
             setContentTitle(limit.customMessage ?: "Waktu Habis, Mas.")
             setContentText("Mas sudah membuka ${limit.appName} selama $minutes menit hari ini.")
+            setContentIntent(openApp) // tap body → buka Reality Check
             setAutoCancel(true)
             addAction(Notification.Action.Builder(null, "Tutup Aplikasi", goHome).build())
         }.build()

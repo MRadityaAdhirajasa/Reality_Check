@@ -1,7 +1,13 @@
 package com.example.reality_check
 
+import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.media.RingtoneManager
+import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,6 +49,10 @@ import kotlinx.coroutines.launch
 
 private val TIME_PATTERN = Regex("^([01]?\\d|2[0-3]):[0-5]\\d$")
 
+private fun currentSoundName(context: Context): String =
+    RingtoneManager.getRingtone(context, RoutineAlarms.currentSoundUri(context))
+        ?.getTitle(context) ?: "Default"
+
 @Composable
 fun RoutineScreen() {
     val context = LocalContext.current
@@ -53,6 +63,18 @@ fun RoutineScreen() {
     val tasks by dao.tasksFor(dayType).collectAsState(initial = emptyList())
     var editing by remember { mutableStateOf<RoutineTask?>(null) }
     var sheetOpen by remember { mutableStateOf(false) }
+
+    var soundName by remember { mutableStateOf(currentSoundName(context)) }
+    val soundPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            @Suppress("DEPRECATION")
+            val uri: Uri? = result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            RoutineAlarms.setSound(context, uri)
+            soundName = currentSoundName(context)
+        }
+    }
 
     Column(Modifier.fillMaxSize().padding(24.dp)) {
         Text(
@@ -73,6 +95,35 @@ fun RoutineScreen() {
                     }
                     .padding(vertical = 4.dp)
             )
+        }
+
+        // Custom nada alarm — flat row, tap seluruh baris (idiom design system)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    soundPicker.launch(
+                        Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Pilih nada alarm")
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                            putExtra(
+                                RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,
+                                RoutineAlarms.currentSoundUri(context)
+                            )
+                        }
+                    )
+                }
+                .padding(vertical = 12.dp)
+        ) {
+            Text(
+                "Suara alarm", color = TextPrimary, fontSize = 16.sp,
+                fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f)
+            )
+            Text(soundName, color = TextMuted, fontSize = 14.sp)
+            Spacer(Modifier.width(8.dp))
+            Text("›", color = TextMuted, fontSize = 24.sp)
         }
 
         LazyColumn(Modifier.weight(1f)) {
