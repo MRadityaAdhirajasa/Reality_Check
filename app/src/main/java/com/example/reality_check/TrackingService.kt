@@ -82,9 +82,13 @@ class TrackingService : Service() {
             val minutes = usageMinutesToday(this, limit.packageName)
             if (minutes >= limit.dailyLimitMinutes) {
                 overCount++
-                if (prefs.getString("notified_${limit.packageName}", null) != todayKey()) {
-                    prefs.edit().putString("notified_${limit.packageName}", todayKey()).apply()
-                    notifyLimitReached(limit, minutes)
+                // Milestone 0 = baru lewat limit, lalu naik tiap REPEAT_OVER_LIMIT_MINUTES
+                // pemakaian tambahan — notif ulang sekali per milestone per hari
+                val milestone = (minutes - limit.dailyLimitMinutes) / REPEAT_OVER_LIMIT_MINUTES
+                val marker = "${todayKey()}:$milestone"
+                if (prefs.getString("notified_${limit.packageName}", null) != marker) {
+                    prefs.edit().putString("notified_${limit.packageName}", marker).apply()
+                    notifyLimitReached(limit, minutes, milestone)
                 }
             }
         }
@@ -122,7 +126,7 @@ class TrackingService : Service() {
         }.build()
     }
 
-    private fun notifyLimitReached(limit: AppLimit, minutes: Long) {
+    private fun notifyLimitReached(limit: AppLimit, minutes: Long, milestone: Long) {
         // "Tutup Aplikasi" (spek frontend): Android tak bisa force-close app lain,
         // jadi tombol ini melempar user ke home screen — app target otomatis ke background
         val goHome = PendingIntent.getActivity(
@@ -139,7 +143,14 @@ class TrackingService : Service() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setChannelId(CHANNEL_LIMIT)
             setSmallIcon(android.R.drawable.ic_dialog_alert)
             setContentTitle(limit.customMessage ?: "Waktu Habis, Mas.")
-            setContentText("Mas sudah membuka ${limit.appName} selama $minutes menit hari ini.")
+            setContentText(
+                if (milestone == 0L) {
+                    "Mas sudah membuka ${limit.appName} selama $minutes menit hari ini."
+                } else {
+                    "Masih lanjut? Sudah $minutes menit — " +
+                        "${minutes - limit.dailyLimitMinutes} menit di atas batas ${limit.dailyLimitMinutes} menit."
+                }
+            )
             setContentIntent(openApp) // tap body → buka Reality Check
             setAutoCancel(true)
             addAction(Notification.Action.Builder(null, "Tutup Aplikasi", goHome).build())
@@ -150,6 +161,8 @@ class TrackingService : Service() {
 
     companion object {
         private const val CHECK_INTERVAL_MS = 3 * 60_000L // 3 menit, rentang 2-5 menit blueprint
+        // ponytail: interval notif ulang hardcoded; jadikan setelan user kalau diminta
+        private const val REPEAT_OVER_LIMIT_MINUTES = 30L
         private const val CHANNEL_TRACKING = "tracking_status"
         private const val CHANNEL_LIMIT = "screentime_limit"
         private const val NOTIF_ID_TRACKING = 1
