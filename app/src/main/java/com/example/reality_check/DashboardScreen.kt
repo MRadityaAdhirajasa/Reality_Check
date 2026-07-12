@@ -72,7 +72,9 @@ fun DashboardScreen(hasUsageAccess: Boolean, onRecheckPermission: () -> Unit) {
     }
     val tasks by db.routineDao().tasksFor(todayType).collectAsState(initial = emptyList())
     val nowHm = remember(now) { SimpleDateFormat("HH:mm", Locale.US).format(Date(now)) }
-    val nextTask = tasks.firstOrNull { !it.isCompleted && it.time > nowHm }
+    // Task belum-selesai paling awal — yang sudah lewat jamnya tetap tampil sampai ditandai Selesai
+    val nextTask = tasks.firstOrNull { !it.isCompleted }
+    val isOverdue = nextTask != null && nextTask.time <= nowHm
 
     Column(
         Modifier
@@ -160,7 +162,16 @@ fun DashboardScreen(hasUsageAccess: Boolean, onRecheckPermission: () -> Unit) {
         Spacer(Modifier.height(16.dp))
 
         Column(Modifier.fillMaxWidth().border(1.dp, BorderGray).padding(16.dp)) {
-            Text("TUGAS TERDEKAT", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Row {
+                Text(
+                    "TUGAS TERDEKAT", color = TextMuted, fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)
+                )
+                if (isOverdue) {
+                    // Merah = elemen kritis (design system): jam sudah lewat, belum selesai
+                    Text("TERLEWAT", color = AccentWarning, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
             Spacer(Modifier.height(8.dp))
             if (nextTask == null) {
                 Text("Tidak ada tugas tersisa hari ini.", color = TextMuted, fontSize = 14.sp)
