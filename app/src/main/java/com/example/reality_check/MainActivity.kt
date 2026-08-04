@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
             requestNotifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
         RoutineAlarms.ensureChannel(this)
+        RoutineAlarms.scheduleRecaps(this)
         ResetWorker.schedule(this)
         TrackingWatchdogWorker.schedule(this)
         startTrackingIfNeeded()

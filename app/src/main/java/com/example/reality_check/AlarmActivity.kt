@@ -65,7 +65,11 @@ class AlarmActivity : ComponentActivity() {
                 ) {
                     Spacer(Modifier.height(80.dp))
                     Text(
-                        if (type == TYPE_ROUTINE) "PENGINGAT RUTINITAS" else "LIMIT SCREENTIME",
+                        when (type) {
+                            TYPE_ROUTINE -> "PENGINGAT RUTINITAS"
+                            TYPE_RECAP -> "TUGAS BELUM SELESAI"
+                            else -> "LIMIT SCREENTIME"
+                        },
                         color = if (type == TYPE_ROUTINE) TextMuted else AccentWarning,
                         fontSize = 12.sp, fontWeight = FontWeight.Bold
                     )
@@ -81,7 +85,14 @@ class AlarmActivity : ComponentActivity() {
                     )
                     Spacer(Modifier.weight(1f))
 
-                    if (type == TYPE_ROUTINE) {
+                    if (type == TYPE_RECAP) {
+                        PrimaryButton("Oke, Saya Paham") {
+                            AlarmRinger.stop()
+                            getSystemService(NotificationManager::class.java)
+                                .cancel(AlarmReceiver.NOTIF_RECAP_ID)
+                            finish()
+                        }
+                    } else if (type == TYPE_ROUTINE) {
                         PrimaryButton("Selesai") {
                             AlarmRinger.stop()
                             sendBroadcast(receiverIntent(AlarmReceiver.ACTION_DONE, taskId))
@@ -140,6 +151,7 @@ class AlarmActivity : ComponentActivity() {
         const val EXTRA_TYPE = "type"
         const val TYPE_ROUTINE = "ROUTINE"
         const val TYPE_LIMIT = "LIMIT"
+        const val TYPE_RECAP = "RECAP"
         const val EXTRA_TITLE = "title"
         const val EXTRA_MESSAGE = "message"
         const val EXTRA_TASK_ID = "task_id"

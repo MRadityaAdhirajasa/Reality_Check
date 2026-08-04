@@ -12,9 +12,13 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import androidx.core.content.getSystemService
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Penjadwalan alarm exact untuk RoutineTask (fase 2). */
@@ -71,6 +75,41 @@ object RoutineAlarms {
     const val MAX_SNOOZE = 3
     private const val SNOOZE_INTERVAL_MS = 5 * 60_000L
     private const val SNOOZE_REQUEST_BASE = 50_000
+
+    // ponytail: jam rekap hardcoded; jadikan setelan user kalau nanti diminta
+    val RECAP_TIMES = listOf("12:00", "15:00", "21:00")
+    private const val RECAP_REQUEST_BASE = 400_000
+
+    /** Jadwalkan ketiga alarm rekap harian. Idempoten — aman dipanggil berulang. */
+    fun scheduleRecaps(context: Context) {
+        RECAP_TIMES.indices.forEach { scheduleRecap(context, it) }
+    }
+
+    /** Satu alarm rekap: hari ini kalau jamnya belum lewat, else besok. */
+    fun scheduleRecap(context: Context, index: Int) {
+        val (hour, minute) = RECAP_TIMES[index].split(":").map { it.toInt() }
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
+        }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            RECAP_REQUEST_BASE + index,
+            Intent(context, AlarmReceiver::class.java)
+                .setAction(AlarmReceiver.ACTION_RECAP)
+                .putExtra(AlarmReceiver.EXTRA_RECAP_INDEX, index),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val am = context.getSystemService<AlarmManager>()!!
+        if (canScheduleExact(context)) {
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pi)
+        } else {
+            am.set(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pi)
+        }
+    }
 
     private fun alarmIntent(context: Context, taskId: Int): PendingIntent =
         PendingIntent.getBroadcast(
@@ -141,12 +180,16 @@ object RoutineAlarms {
 class AlarmReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        val taskId = intent.getIntExtra(EXTRA_TASK_ID, -1)
-        if (taskId == -1) return
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val dao = AppDb.get(context).routineDao()
+                if (intent.action == ACTION_RECAP) {
+                    handleRecap(context, dao, intent.getIntExtra(EXTRA_RECAP_INDEX, 0))
+                    return@launch
+                }
+                val taskId = intent.getIntExtra(EXTRA_TASK_ID, -1)
+                if (taskId == -1) return@launch
                 val task = dao.byId(taskId) ?: return@launch
                 when (intent.action) {
                     ACTION_FIRE -> {
@@ -179,6 +222,51 @@ class AlarmReceiver : BroadcastReceiver() {
                 pending.finish()
             }
         }
+    }
+
+    /** Rekap checkpoint: tagih task hari ini yang sudah lewat jamnya tapi belum selesai. */
+    private suspend fun handleRecap(context: Context, dao: RoutineDao, index: Int) {
+        val dow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
+        val todayType =
+            if (dow == Calendar.SATURDAY || dow == Calendar.SUNDAY) DayType.WEEKEND
+            else DayType.WEEKDAY
+        val nowHm = SimpleDateFormat("HH:mm", Locale.US).format(Date())
+        val overdue = dao.tasksFor(todayType).first()
+            .filter { !it.isCompleted && it.time <= nowHm }
+        if (overdue.isNotEmpty()) notifyRecap(context, overdue)
+        RoutineAlarms.scheduleRecap(context, index) // checkpoint yang sama besok
+    }
+
+    private fun notifyRecap(context: Context, tasks: List<RoutineTask>) {
+        val title = "${tasks.size} tugas belum selesai"
+        val body = tasks.joinToString(", ") { "${it.time} ${it.title}" }
+        val openApp = PendingIntent.getActivity(
+            context, NOTIF_RECAP_ID, Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val fullScreen = PendingIntent.getActivity(
+            context, RECAP_FSI_REQUEST,
+            Intent(context, AlarmActivity::class.java)
+                .setData(android.net.Uri.parse("realitycheck://recap"))
+                .putExtra(AlarmActivity.EXTRA_TYPE, AlarmActivity.TYPE_RECAP)
+                .putExtra(AlarmActivity.EXTRA_TITLE, title)
+                .putExtra(AlarmActivity.EXTRA_MESSAGE, body)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notif = Notification.Builder(context).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setChannelId(RoutineAlarms.activeChannelId(context))
+            setSmallIcon(android.R.drawable.ic_popup_reminder)
+            setContentTitle(title)
+            setContentText(body)
+            setContentIntent(openApp)
+            setAutoCancel(true)
+            if (TrackingService.canUseFullScreenIntent(context)) {
+                setFullScreenIntent(fullScreen, true)
+            }
+        }.build()
+        context.getSystemService<NotificationManager>()!!.notify(NOTIF_RECAP_ID, notif)
+        AlarmRinger.start(context, RoutineAlarms.currentSoundUri(context))
     }
 
     private fun notify(context: Context, task: RoutineTask, showSnoozeHint: Boolean) {
@@ -237,8 +325,12 @@ class AlarmReceiver : BroadcastReceiver() {
         const val ACTION_FIRE = "com.example.reality_check.ROUTINE_FIRE"
         const val ACTION_DONE = "com.example.reality_check.ROUTINE_DONE"
         const val ACTION_SNOOZE_DISMISS = "com.example.reality_check.ROUTINE_SNOOZE"
+        const val ACTION_RECAP = "com.example.reality_check.ROUTINE_RECAP"
         const val EXTRA_TASK_ID = "task_id"
         const val EXTRA_SNOOZE_COUNT = "snooze_count"
+        const val EXTRA_RECAP_INDEX = "recap_index"
+        const val NOTIF_RECAP_ID = 99
+        private const val RECAP_FSI_REQUEST = 500_000
         // Offset supaya tidak tabrakan dengan notif TrackingService (id 1 & 2)
         const val NOTIF_BASE_ID = 100
         private const val CONTENT_REQUEST_BASE = 200_000

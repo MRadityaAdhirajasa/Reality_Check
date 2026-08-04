@@ -17,6 +17,7 @@ class BootReceiver : BroadcastReceiver() {
             try {
                 val db = AppDb.get(context)
                 db.routineDao().allTasks().forEach { RoutineAlarms.schedule(context, it) }
+                RoutineAlarms.scheduleRecaps(context)
                 // ponytail: bisa gagal kalau OS batasi FGS dari boot; watchdog 15 menit
                 // dan MainActivity.onCreate jadi jalur pemulihan berikutnya
                 runCatching { TrackingService.startIfNeeded(context) }
