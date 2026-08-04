@@ -8,7 +8,6 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
@@ -21,7 +20,9 @@ import kotlinx.coroutines.launch
 /** Penjadwalan alarm exact untuk RoutineTask (fase 2). */
 object RoutineAlarms {
 
-    private const val CHANNEL_ROUTINE_BASE = "routine_reminder"
+    // Base "alarm": channel silent, bunyi+getar milik AlarmRinger (base lama bersuara, immutable)
+    private const val CHANNEL_ROUTINE_BASE = "routine_alarm"
+    private const val OLD_CHANNEL_BASE = "routine_reminder"
     private const val PREFS = "reality_check"
     private const val KEY_SOUND_URI = "routine_sound_uri"
     private const val KEY_CHANNEL_VERSION = "routine_channel_version"
@@ -116,34 +117,24 @@ object RoutineAlarms {
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = context.getSystemService<NotificationManager>()!!
+        // Bersihkan channel base lama (bersuara) dari install sebelum mode alarm
+        nm.deleteNotificationChannel(
+            OLD_CHANNEL_BASE + "_v" + prefs(context).getInt(KEY_CHANNEL_VERSION, 0)
+        )
         val channel = NotificationChannel(
             activeChannelId(context), "Pengingat Rutinitas", NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            // Nada alarm (bisa dikustom user) + getar, sengaja beda dari channel screentime (spek fase 2)
-            setSound(
-                currentSoundUri(context),
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
-                    .build()
-            )
-            enableVibration(true)
-            vibrationPattern = longArrayOf(0, 400, 200, 400)
+            // Silent: nada custom user diputar AlarmRinger, bukan channel (hindari dobel bunyi)
+            setSound(null, null)
+            enableVibration(false)
         }
-        context.getSystemService<NotificationManager>()!!.createNotificationChannel(channel)
+        nm.createNotificationChannel(channel)
     }
 
-    /** Ganti nada alarm rutinitas. Bump versi channel karena suara channel immutable setelah dibuat. */
+    /** Ganti nada alarm rutinitas. Channel silent, jadi cukup simpan URI — AlarmRinger membacanya saat bunyi. */
     fun setSound(context: Context, uri: Uri?) {
-        val p = prefs(context)
-        val oldId = activeChannelId(context)
-        p.edit()
-            .putString(KEY_SOUND_URI, uri?.toString())
-            .putInt(KEY_CHANNEL_VERSION, p.getInt(KEY_CHANNEL_VERSION, 0) + 1)
-            .apply()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.getSystemService<NotificationManager>()!!.deleteNotificationChannel(oldId)
-        }
-        ensureChannel(context)
+        prefs(context).edit().putString(KEY_SOUND_URI, uri?.toString()).apply()
     }
 }
 
@@ -174,11 +165,13 @@ class AlarmReceiver : BroadcastReceiver() {
                         }
                     }
                     ACTION_DONE -> {
+                        AlarmRinger.stop()
                         dao.update(task.copy(isCompleted = true))
                         context.getSystemService<NotificationManager>()!!.cancel(NOTIF_BASE_ID + taskId)
                     }
                     ACTION_SNOOZE_DISMISS -> {
                         // Tombol "Tunda 5 Menit": tutup notif; bunyi ulang sudah terjadwal otomatis
+                        AlarmRinger.stop()
                         context.getSystemService<NotificationManager>()!!.cancel(NOTIF_BASE_ID + taskId)
                     }
                 }
@@ -203,13 +196,32 @@ class AlarmReceiver : BroadcastReceiver() {
             Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val title = "Saatnya: ${task.title}"
+        val body = task.customMessage ?: task.subtitle ?: "Jadwal ${task.time}"
+        // Mode alarm: layar penuh saat layar mati/terkunci, heads-up saat HP sedang dipakai
+        val fullScreen = PendingIntent.getActivity(
+            context,
+            FSI_REQUEST_BASE + task.id,
+            Intent(context, AlarmActivity::class.java)
+                .setData(android.net.Uri.parse("realitycheck://task/${task.id}"))
+                .putExtra(AlarmActivity.EXTRA_TYPE, AlarmActivity.TYPE_ROUTINE)
+                .putExtra(AlarmActivity.EXTRA_TITLE, title)
+                .putExtra(AlarmActivity.EXTRA_MESSAGE, body)
+                .putExtra(AlarmActivity.EXTRA_TASK_ID, task.id)
+                .putExtra(AlarmActivity.EXTRA_SHOW_SNOOZE, showSnoozeHint)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notif = Notification.Builder(context).apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setChannelId(RoutineAlarms.activeChannelId(context))
             setSmallIcon(android.R.drawable.ic_popup_reminder)
-            setContentTitle("Saatnya: ${task.title}")
-            setContentText(task.customMessage ?: task.subtitle ?: "Jadwal ${task.time}")
+            setContentTitle(title)
+            setContentText(body)
             setContentIntent(openApp) // tap body → buka Reality Check
             setAutoCancel(true)
+            if (TrackingService.canUseFullScreenIntent(context)) {
+                setFullScreenIntent(fullScreen, true)
+            }
             addAction(Notification.Action.Builder(null, "Selesai", actionIntent(ACTION_DONE)).build())
             if (showSnoozeHint) {
                 addAction(
@@ -218,6 +230,7 @@ class AlarmReceiver : BroadcastReceiver() {
             }
         }.build()
         context.getSystemService<NotificationManager>()!!.notify(NOTIF_BASE_ID + task.id, notif)
+        AlarmRinger.start(context, RoutineAlarms.currentSoundUri(context))
     }
 
     companion object {
@@ -229,5 +242,6 @@ class AlarmReceiver : BroadcastReceiver() {
         // Offset supaya tidak tabrakan dengan notif TrackingService (id 1 & 2)
         const val NOTIF_BASE_ID = 100
         private const val CONTENT_REQUEST_BASE = 200_000
+        private const val FSI_REQUEST_BASE = 300_000
     }
 }

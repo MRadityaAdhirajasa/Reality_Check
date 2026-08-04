@@ -12,6 +12,9 @@
     <!-- Android 12+: grantable via Settings; dicek lewat canScheduleExactAlarms() -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Mode alarm: layar penuh saat alarm/limit terpicu. Normal permission (auto-grant);
+         Android 14+ user bisa mencabutnya - kode fallback ke heads-up biasa -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <!-- Android 11+ package visibility: agar picker bisa melihat SEMUA app berlauncher
          (termasuk hasil download seperti TikTok/YouTube/IG), bukan hanya app sistem -->
@@ -40,6 +43,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".AlarmActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true" />
 
         <service
             android:name=".TrackingService"

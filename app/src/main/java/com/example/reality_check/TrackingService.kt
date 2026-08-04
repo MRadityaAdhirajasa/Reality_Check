@@ -107,8 +107,15 @@ class TrackingService : Service() {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_TRACKING, "Status Tracking", NotificationManager.IMPORTANCE_LOW)
         )
+        // Channel sengaja silent: bunyi+getar mode alarm dimiliki AlarmRinger (hindari dobel).
+        // Id v2 karena setelan channel lama (bersuara) immutable di install lama.
+        nm.deleteNotificationChannel("screentime_limit")
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_LIMIT, "Limit Screentime", NotificationManager.IMPORTANCE_HIGH)
+                .apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                }
         )
     }
 
@@ -139,34 +146,60 @@ class TrackingService : Service() {
         val openApp = PendingIntent.getActivity(
             this, 2, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
+        val title = limit.customMessage ?: "Waktu Habis, Mas."
+        val body = if (milestone == 0L) {
+            "Mas sudah membuka ${limit.appName} selama $minutes menit hari ini."
+        } else {
+            "Masih lanjut? Sudah $minutes menit — " +
+                "${minutes - limit.dailyLimitMinutes} menit di atas batas ${limit.dailyLimitMinutes} menit."
+        }
+        // Mode alarm: layar penuh saat layar mati/terkunci, heads-up saat HP sedang dipakai.
+        // Data uri unik per package supaya PendingIntent antar-app tidak saling menimpa
+        // (filterEquals mengabaikan extras).
+        val fullScreen = PendingIntent.getActivity(
+            this, limit.packageName.hashCode(),
+            Intent(this, AlarmActivity::class.java)
+                .setData(android.net.Uri.parse("realitycheck://limit/${limit.packageName}"))
+                .putExtra(AlarmActivity.EXTRA_TYPE, AlarmActivity.TYPE_LIMIT)
+                .putExtra(AlarmActivity.EXTRA_TITLE, title)
+                .putExtra(AlarmActivity.EXTRA_MESSAGE, body)
+                .putExtra(AlarmActivity.EXTRA_LIMIT_PACKAGE, limit.packageName)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notif = Notification.Builder(this).apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setChannelId(CHANNEL_LIMIT)
             setSmallIcon(android.R.drawable.ic_dialog_alert)
-            setContentTitle(limit.customMessage ?: "Waktu Habis, Mas.")
-            setContentText(
-                if (milestone == 0L) {
-                    "Mas sudah membuka ${limit.appName} selama $minutes menit hari ini."
-                } else {
-                    "Masih lanjut? Sudah $minutes menit — " +
-                        "${minutes - limit.dailyLimitMinutes} menit di atas batas ${limit.dailyLimitMinutes} menit."
-                }
-            )
+            setContentTitle(title)
+            setContentText(body)
             setContentIntent(openApp) // tap body → buka Reality Check
             setAutoCancel(true)
+            if (canUseFullScreenIntent(this@TrackingService)) {
+                setFullScreenIntent(fullScreen, true)
+            }
             addAction(Notification.Action.Builder(null, "Tutup Aplikasi", goHome).build())
         }.build()
         getSystemService(NotificationManager::class.java)
             .notify(limit.packageName, NOTIF_ID_LIMIT, notif)
+        AlarmRinger.start(
+            this,
+            android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM)
+        )
     }
 
     companion object {
         private const val CHECK_INTERVAL_MS = 3 * 60_000L // 3 menit, rentang 2-5 menit blueprint
         // ponytail: interval notif ulang hardcoded; jadikan setelan user kalau diminta
-        private const val REPEAT_OVER_LIMIT_MINUTES = 30L
+        private const val REPEAT_OVER_LIMIT_MINUTES = 10L
         private const val CHANNEL_TRACKING = "tracking_status"
-        private const val CHANNEL_LIMIT = "screentime_limit"
+        private const val CHANNEL_LIMIT = "screentime_limit_v2" // v2: silent, bunyi milik AlarmRinger
         private const val NOTIF_ID_TRACKING = 1
-        private const val NOTIF_ID_LIMIT = 2
+        const val NOTIF_ID_LIMIT = 2
+
+        /** Android 14+ bisa mencabut izin full-screen intent; versi lama selalu boleh. */
+        fun canUseFullScreenIntent(context: Context): Boolean =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
+                context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
 
         /** Jalankan service kalau izin usage access ada; dipanggil dari activity. */
         fun startIfPossible(context: Context) {
@@ -175,6 +208,17 @@ class TrackingService : Service() {
                 context.startForegroundService(intent)
             } else {
                 context.startService(intent)
+            }
+        }
+
+        /**
+         * Start hanya kalau izin ada DAN ada app dipantau — satu sumber logic untuk
+         * MainActivity, BootReceiver, dan TrackingWatchdogWorker. Idempoten: start
+         * ulang service yang sudah jalan cuma re-trigger onStartCommand.
+         */
+        suspend fun startIfNeeded(context: Context) {
+            if (hasUsageAccess(context) && AppDb.get(context).limitDao().all().isNotEmpty()) {
+                startIfPossible(context)
             }
         }
     }
