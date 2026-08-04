@@ -1,10 +1,7 @@
 package com.example.reality_check
 
-import android.app.AppOpsManager
-import android.content.Context
 import android.os.Build
 import android.os.Bundle
-import android.os.Process
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -55,19 +52,20 @@ class MainActivity : ComponentActivity() {
         }
         RoutineAlarms.ensureChannel(this)
         ResetWorker.schedule(this)
+        TrackingWatchdogWorker.schedule(this)
         startTrackingIfNeeded()
 
         setContent {
             MaterialTheme {
                 var tab by rememberSaveable { mutableIntStateOf(0) }
-                var hasAccess by remember { mutableStateOf(hasUsageAccess()) }
+                var hasAccess by remember { mutableStateOf(hasUsageAccess(this)) }
                 Column(Modifier.fillMaxSize().background(BackgroundPrimary)) {
                     Box(Modifier.weight(1f)) {
                         when (tab) {
                             0 -> DashboardScreen(
                                 hasUsageAccess = hasAccess,
                                 onRecheckPermission = {
-                                    hasAccess = hasUsageAccess()
+                                    hasAccess = hasUsageAccess(this@MainActivity)
                                     startTrackingIfNeeded()
                                 }
                             )
@@ -81,28 +79,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Start hanya kalau izin ada DAN ada app dipantau — hindari notif berkedip lalu stopSelf. */
     private fun startTrackingIfNeeded() {
-        lifecycleScope.launch {
-            if (hasUsageAccess() && AppDb.get(this@MainActivity).limitDao().all().isNotEmpty()) {
-                TrackingService.startIfPossible(this@MainActivity)
-            }
-        }
-    }
-
-    private fun hasUsageAccess(): Boolean {
-        val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            appOps.unsafeCheckOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            appOps.checkOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName
-            )
-        }
-        return mode == AppOpsManager.MODE_ALLOWED
+        lifecycleScope.launch { TrackingService.startIfNeeded(this@MainActivity) }
     }
 }
 

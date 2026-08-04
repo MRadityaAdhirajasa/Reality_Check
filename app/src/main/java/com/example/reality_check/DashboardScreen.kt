@@ -1,6 +1,9 @@
 package com.example.reality_check
 
+import android.annotation.SuppressLint
 import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -115,6 +118,46 @@ fun DashboardScreen(hasUsageAccess: Boolean, onRecheckPermission: () -> Unit) {
                     color = TextMuted, fontSize = 12.sp,
                     modifier = Modifier.clickable(onClick = onRecheckPermission).padding(top = 8.dp)
                 )
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+
+        // Tanpa pengecualian ini, OEM bisa mematikan service pemantau diam-diam
+        var batteryExempt by remember {
+            mutableStateOf(
+                context.getSystemService(PowerManager::class.java)
+                    .isIgnoringBatteryOptimizations(context.packageName)
+            )
+        }
+        LaunchedEffect(now) {
+            batteryExempt = context.getSystemService(PowerManager::class.java)
+                .isIgnoringBatteryOptimizations(context.packageName)
+        }
+        if (!batteryExempt) {
+            Column(Modifier.fillMaxWidth().border(1.dp, BorderGray).padding(16.dp)) {
+                Text(
+                    "Optimasi baterai bisa menghentikan pemantauan",
+                    color = AccentWarning, fontSize = 14.sp, fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Izinkan Reality Check bebas dari optimasi baterai agar tracking tidak dimatikan HP diam-diam.",
+                    color = TextPrimary, fontSize = 12.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        @SuppressLint("BatteryLife")
+                        val intent = Intent(
+                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                        context.startActivity(intent)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = TextPrimary, contentColor = BackgroundPrimary
+                    )
+                ) { Text("Izinkan") }
             }
             Spacer(Modifier.height(16.dp))
         }
