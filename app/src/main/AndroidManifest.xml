@@ -15,6 +15,8 @@
     <!-- Mode alarm: layar penuh saat alarm/limit terpicu. Normal permission (auto-grant);
          Android 14+ user bisa mencabutnya - kode fallback ke heads-up biasa -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- AlarmRinger menggetarkan Vibrator langsung (bukan via channel notif) -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- Android 11+ package visibility: agar picker bisa melihat SEMUA app berlauncher
          (termasuk hasil download seperti TikTok/YouTube/IG), bukan hanya app sistem -->

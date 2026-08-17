@@ -37,13 +37,16 @@ object AlarmRinger {
                 start()
             }
         }
-        vibrator = context.getSystemService(Vibrator::class.java)?.also {
-            val pattern = longArrayOf(0, 400, 200, 400, 600)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                it.vibrate(VibrationEffect.createWaveform(pattern, 0))
-            } else {
-                @Suppress("DEPRECATION")
-                it.vibrate(pattern, 0)
+        // runCatching: alarm tak boleh menjatuhkan app hanya karena getar gagal — bunyi tetap jalan
+        runCatching {
+            vibrator = context.getSystemService(Vibrator::class.java)?.also {
+                val pattern = longArrayOf(0, 400, 200, 400, 600)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    it.vibrate(VibrationEffect.createWaveform(pattern, 0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    it.vibrate(pattern, 0)
+                }
             }
         }
         handler.postDelayed(stopRunnable, MAX_RING_MS)
