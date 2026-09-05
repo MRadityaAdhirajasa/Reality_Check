@@ -201,6 +201,7 @@ private fun AppPickerSheet(
 ) {
     val context = LocalContext.current
     var apps by remember { mutableStateOf(listOf<Pair<String, String>>()) }
+    var query by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
         apps = withContext(Dispatchers.IO) {
             val pm = context.packageManager
@@ -218,8 +219,19 @@ private fun AppPickerSheet(
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
             Text("Pilih Aplikasi", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = query, onValueChange = { query = it },
+                label = { Text("Cari aplikasi") },
+                singleLine = true, modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            val filtered = apps.filter {
+                query.isBlank() ||
+                    it.second.contains(query, ignoreCase = true) ||
+                    it.first.contains(query, ignoreCase = true)
+            }
             LazyColumn(Modifier.heightIn(max = 400.dp)) {
-                items(apps, key = { it.first }) { (pkg, label) ->
+                items(filtered, key = { it.first }) { (pkg, label) ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier

@@ -134,14 +134,21 @@ class TrackingService : Service() {
     }
 
     private fun notifyLimitReached(limit: AppLimit, minutes: Long, milestone: Long) {
-        // "Tutup Aplikasi" (spek frontend): Android tak bisa force-close app lain,
-        // jadi tombol ini melempar user ke home screen — app target otomatis ke background
+        // "Tutup Aplikasi" (spek frontend): Android tak bisa force-close app lain, jadi
+        // via StopAlarmActivity: hentikan alarm + tutup notif + lempar user ke home
         val goHome = PendingIntent.getActivity(
             this, 1,
-            Intent(Intent.ACTION_MAIN)
-                .addCategory(Intent.CATEGORY_HOME)
+            Intent(this, StopAlarmActivity::class.java)
+                .setData(android.net.Uri.parse("realitycheck://stop/${limit.packageName}"))
+                .putExtra(StopAlarmActivity.EXTRA_PACKAGE, limit.packageName)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        // Swipe notif = bunyi juga berhenti
+        val stopOnDismiss = PendingIntent.getBroadcast(
+            this, 3,
+            Intent(this, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_STOP_RINGER),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val openApp = PendingIntent.getActivity(
             this, 2, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
@@ -177,6 +184,7 @@ class TrackingService : Service() {
             if (canUseFullScreenIntent(this@TrackingService)) {
                 setFullScreenIntent(fullScreen, true)
             }
+            setDeleteIntent(stopOnDismiss)
             addAction(Notification.Action.Builder(null, "Tutup Aplikasi", goHome).build())
         }.build()
         getSystemService(NotificationManager::class.java)
