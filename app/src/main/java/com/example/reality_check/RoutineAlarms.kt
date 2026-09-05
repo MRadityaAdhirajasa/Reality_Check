@@ -183,6 +183,10 @@ class AlarmReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                if (intent.action == ACTION_STOP_RINGER) {
+                    AlarmRinger.stop() // swipe notif mana pun = bunyi berhenti
+                    return@launch
+                }
                 val dao = AppDb.get(context).routineDao()
                 if (intent.action == ACTION_RECAP) {
                     handleRecap(context, dao, intent.getIntExtra(EXTRA_RECAP_INDEX, 0))
@@ -224,6 +228,13 @@ class AlarmReceiver : BroadcastReceiver() {
         }
     }
 
+    private fun stopRingerOnDismiss(context: Context): PendingIntent =
+        PendingIntent.getBroadcast(
+            context, STOP_RINGER_REQUEST,
+            Intent(context, AlarmReceiver::class.java).setAction(ACTION_STOP_RINGER),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
     /** Rekap checkpoint: tagih task hari ini yang sudah lewat jamnya tapi belum selesai. */
     private suspend fun handleRecap(context: Context, dao: RoutineDao, index: Int) {
         val dow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
@@ -261,6 +272,7 @@ class AlarmReceiver : BroadcastReceiver() {
             setContentText(body)
             setContentIntent(openApp)
             setAutoCancel(true)
+            setDeleteIntent(stopRingerOnDismiss(context))
             if (TrackingService.canUseFullScreenIntent(context)) {
                 setFullScreenIntent(fullScreen, true)
             }
@@ -307,6 +319,7 @@ class AlarmReceiver : BroadcastReceiver() {
             setContentText(body)
             setContentIntent(openApp) // tap body → buka Reality Check
             setAutoCancel(true)
+            setDeleteIntent(stopRingerOnDismiss(context))
             if (TrackingService.canUseFullScreenIntent(context)) {
                 setFullScreenIntent(fullScreen, true)
             }
@@ -326,11 +339,13 @@ class AlarmReceiver : BroadcastReceiver() {
         const val ACTION_DONE = "com.example.reality_check.ROUTINE_DONE"
         const val ACTION_SNOOZE_DISMISS = "com.example.reality_check.ROUTINE_SNOOZE"
         const val ACTION_RECAP = "com.example.reality_check.ROUTINE_RECAP"
+        const val ACTION_STOP_RINGER = "com.example.reality_check.STOP_RINGER"
         const val EXTRA_TASK_ID = "task_id"
         const val EXTRA_SNOOZE_COUNT = "snooze_count"
         const val EXTRA_RECAP_INDEX = "recap_index"
         const val NOTIF_RECAP_ID = 99
         private const val RECAP_FSI_REQUEST = 500_000
+        private const val STOP_RINGER_REQUEST = 600_000
         // Offset supaya tidak tabrakan dengan notif TrackingService (id 1 & 2)
         const val NOTIF_BASE_ID = 100
         private const val CONTENT_REQUEST_BASE = 200_000
