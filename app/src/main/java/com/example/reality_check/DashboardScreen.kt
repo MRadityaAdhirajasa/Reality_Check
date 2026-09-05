@@ -1,6 +1,7 @@
 package com.example.reality_check
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
@@ -42,9 +43,17 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+
+private val TZ_LABELS = listOf("WIB", "WITA", "WIT")
+private val TZ_IDS = mapOf(
+    "WIB" to "Asia/Jakarta",
+    "WITA" to "Asia/Makassar",
+    "WIT" to "Asia/Jayapura",
+)
 
 /** Dashboard "Fokus": jam, ringkasan screentime, tugas terdekat (spek frontend layar 1). */
 @Composable
@@ -74,7 +83,16 @@ fun DashboardScreen(hasUsageAccess: Boolean, onRecheckPermission: () -> Unit) {
         if (dow == Calendar.SATURDAY || dow == Calendar.SUNDAY) DayType.WEEKEND else DayType.WEEKDAY
     }
     val tasks by db.routineDao().tasksFor(todayType).collectAsState(initial = emptyList())
+    // nowHm = jam DEVICE, dipakai untuk logika task (jadwal alarm berbasis jam device).
+    // Zona waktu pilihan user hanya memengaruhi TAMPILAN jam besar + label badge.
     val nowHm = remember(now) { SimpleDateFormat("HH:mm", Locale.US).format(Date(now)) }
+    val prefs = remember { context.getSharedPreferences("reality_check", Context.MODE_PRIVATE) }
+    var tzLabel by remember { mutableStateOf(prefs.getString("tz_label", "WIB")!!) }
+    val clockHm = remember(now, tzLabel) {
+        SimpleDateFormat("HH:mm", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone(TZ_IDS.getValue(tzLabel))
+        }.format(Date(now))
+    }
     // Task belum-selesai paling awal — yang sudah lewat jamnya tetap tampil sampai ditandai Selesai
     val nextTask = tasks.firstOrNull { !it.isCompleted }
     val isOverdue = nextTask != null && nextTask.time <= nowHm
@@ -96,9 +114,19 @@ fun DashboardScreen(hasUsageAccess: Boolean, onRecheckPermission: () -> Unit) {
         }
         Spacer(Modifier.height(24.dp))
 
-        Text("Halo, Mas.", color = TextMuted, fontSize = 14.sp)
-        Text(nowHm, color = TextPrimary, fontSize = 56.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(24.dp))
+        Text(clockHm, color = TextPrimary, fontSize = 56.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "Zona waktu: $tzLabel ›",
+            color = TextMuted, fontSize = 12.sp,
+            modifier = Modifier
+                .clickable {
+                    val next = TZ_LABELS[(TZ_LABELS.indexOf(tzLabel) + 1) % TZ_LABELS.size]
+                    tzLabel = next
+                    prefs.edit().putString("tz_label", next).apply()
+                }
+                .padding(vertical = 4.dp)
+        )
+        Spacer(Modifier.height(20.dp))
 
         if (!hasUsageAccess) {
             Column(Modifier.fillMaxWidth().border(1.dp, BorderGray).padding(16.dp)) {
@@ -222,7 +250,7 @@ fun DashboardScreen(hasUsageAccess: Boolean, onRecheckPermission: () -> Unit) {
                 Text(nextTask.title, color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "🕐 ${nextTask.time} WIB",
+                    "🕐 ${nextTask.time} $tzLabel",
                     color = BackgroundPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.background(TextPrimary).padding(horizontal = 10.dp, vertical = 4.dp)
                 )
