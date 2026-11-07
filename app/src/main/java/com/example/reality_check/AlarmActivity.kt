@@ -19,6 +19,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -32,6 +33,22 @@ import androidx.compose.ui.unit.sp
  * (sudah menyala sebelum layar ini tampil). Layar bertahan sampai user menekan aksi/back.
  */
 class AlarmActivity : ComponentActivity() {
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        enqueue(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Alarm bisa sudah ditangani lewat notifikasi selama layar ini di belakang
+        val active = getSystemService(NotificationManager::class.java).activeNotifications
+        alarms.removeAll { alarm ->
+            active.none { it.id == notifId(alarm) && it.tag == alarm.getStringExtra(EXTRA_LIMIT_PACKAGE) }
+        }
+        if (alarms.isEmpty()) finish()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,14 +64,15 @@ class AlarmActivity : ComponentActivity() {
             )
         }
 
-        val type = intent.getStringExtra(EXTRA_TYPE) ?: TYPE_ROUTINE
-        val title = intent.getStringExtra(EXTRA_TITLE) ?: "Reality Check"
-        val message = intent.getStringExtra(EXTRA_MESSAGE) ?: ""
-        val taskId = intent.getIntExtra(EXTRA_TASK_ID, -1)
-        val showSnooze = intent.getBooleanExtra(EXTRA_SHOW_SNOOZE, false)
-        val limitPackage = intent.getStringExtra(EXTRA_LIMIT_PACKAGE)
-
+        enqueue(intent)
         setContent {
+            val alarm = alarms.firstOrNull() ?: return@setContent
+            val type = alarm.getStringExtra(EXTRA_TYPE) ?: TYPE_ROUTINE
+            val title = alarm.getStringExtra(EXTRA_TITLE) ?: "Reality Check"
+            val message = alarm.getStringExtra(EXTRA_MESSAGE) ?: ""
+            val taskId = alarm.getIntExtra(EXTRA_TASK_ID, -1)
+            val showSnooze = alarm.getBooleanExtra(EXTRA_SHOW_SNOOZE, false)
+
             MaterialTheme {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -87,41 +105,45 @@ class AlarmActivity : ComponentActivity() {
 
                     if (type == TYPE_RECAP) {
                         PrimaryButton("Oke, Saya Paham") {
-                            AlarmRinger.stop()
-                            getSystemService(NotificationManager::class.java)
-                                .cancel(AlarmReceiver.NOTIF_RECAP_ID)
-                            finish()
+                            closeAlarm(alarm)
+                            next()
                         }
                     } else if (type == TYPE_ROUTINE) {
                         PrimaryButton("Selesai") {
-                            AlarmRinger.stop()
-                            sendBroadcast(receiverIntent(AlarmReceiver.ACTION_DONE, taskId))
-                            finish()
+                            sendBroadcast(RoutineAlarms.doneIntent(this@AlarmActivity, taskId))
+                            next()
                         }
                         if (showSnooze) {
                             Spacer(Modifier.height(8.dp))
                             SecondaryButton("Tunda 5 Menit") {
-                                AlarmRinger.stop()
-                                sendBroadcast(receiverIntent(AlarmReceiver.ACTION_SNOOZE_DISMISS, taskId))
-                                finish()
+                                sendBroadcast(
+                                    Intent(this@AlarmActivity, AlarmReceiver::class.java)
+                                        .setAction(AlarmReceiver.ACTION_SNOOZE_DISMISS)
+                                        .putExtra(AlarmReceiver.EXTRA_TASK_ID, taskId)
+                                        .putExtra(
+                                            AlarmReceiver.EXTRA_SNOOZE_COUNT,
+                                            alarm.getIntExtra(AlarmReceiver.EXTRA_SNOOZE_COUNT, 1)
+                                        )
+                                )
+                                next()
                             }
                         }
                     } else {
                         PrimaryButton("Tutup Aplikasi") {
-                            AlarmRinger.stop()
-                            dismissLimitNotif(limitPackage)
-                            startActivity(
-                                Intent(Intent.ACTION_MAIN)
-                                    .addCategory(Intent.CATEGORY_HOME)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
-                            finish()
+                            closeAlarm(alarm)
+                            if (alarms.size == 1) {
+                                startActivity(
+                                    Intent(Intent.ACTION_MAIN)
+                                        .addCategory(Intent.CATEGORY_HOME)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                            next()
                         }
                         Spacer(Modifier.height(8.dp))
                         SecondaryButton("Oke, Saya Paham") {
-                            AlarmRinger.stop()
-                            dismissLimitNotif(limitPackage)
-                            finish()
+                            closeAlarm(alarm)
+                            next()
                         }
                     }
                 }
@@ -130,24 +152,41 @@ class AlarmActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        // Back / dismiss apa pun: pastikan bunyi berhenti
-        AlarmRinger.stop()
+        // Back: alarm yang masih antre berhenti berbunyi. Rotasi layar bukan berarti ditutup.
+        if (!isChangingConfigurations) alarms.forEach { AlarmRinger.stop(it.dataString) }
         super.onDestroy()
     }
 
-    private fun receiverIntent(action: String, taskId: Int) =
-        Intent(this, AlarmReceiver::class.java)
-            .setAction(action)
-            .putExtra(AlarmReceiver.EXTRA_TASK_ID, taskId)
+    /** Alarm terdepan sudah ditangani: tampilkan antrean berikutnya atau tutup layar. */
+    private fun next() {
+        if (alarms.isNotEmpty()) alarms.removeAt(0)
+        if (alarms.isEmpty()) finish()
+    }
 
-    private fun dismissLimitNotif(packageName: String?) {
-        if (packageName != null) {
-            getSystemService(NotificationManager::class.java)
-                .cancel(packageName, TrackingService.NOTIF_ID_LIMIT)
-        }
+    private fun closeAlarm(alarm: Intent) {
+        AlarmRinger.stop(alarm.dataString)
+        getSystemService(NotificationManager::class.java)
+            .cancel(alarm.getStringExtra(EXTRA_LIMIT_PACKAGE), notifId(alarm))
+    }
+
+    private fun notifId(alarm: Intent): Int = when (alarm.getStringExtra(EXTRA_TYPE)) {
+        TYPE_ROUTINE -> AlarmReceiver.NOTIF_BASE_ID + alarm.getIntExtra(EXTRA_TASK_ID, -1)
+        TYPE_RECAP -> AlarmReceiver.NOTIF_RECAP_ID
+        else -> TrackingService.NOTIF_ID_LIMIT
     }
 
     companion object {
+        // Alarm yang belum ditangani; layar menampilkan yang terdepan. Tingkat proses, bukan milik
+        // activity: saat layar sudah menyala Android tidak menjalankan full-screen intent alarm
+        // baru, jadi alarm tidak boleh hanya mengandalkan intent itu untuk masuk antrean.
+        private val alarms = mutableStateListOf<Intent>()
+
+        /** Tambah alarm ke antrean; alarm yang sama (snooze, isi rekap baru) cukup menggantikan entrinya. */
+        fun enqueue(alarm: Intent) {
+            val index = alarms.indexOfFirst { it.data == alarm.data }
+            if (index >= 0) alarms[index] = alarm else alarms += alarm
+        }
+
         const val EXTRA_TYPE = "type"
         const val TYPE_ROUTINE = "ROUTINE"
         const val TYPE_LIMIT = "LIMIT"

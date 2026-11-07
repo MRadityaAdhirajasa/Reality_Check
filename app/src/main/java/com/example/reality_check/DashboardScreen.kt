@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -54,6 +55,21 @@ private val TZ_IDS = mapOf(
     "WITA" to "Asia/Makassar",
     "WIT" to "Asia/Jayapura",
 )
+
+private fun hmIn(tzLabel: String, date: Date): String =
+    SimpleDateFormat("HH:mm", Locale.US).apply {
+        timeZone = TimeZone.getTimeZone(TZ_IDS.getValue(tzLabel))
+    }.format(date)
+
+/** Jam tugas tersimpan dalam jam device; badge mengikuti zona waktu pilihan seperti jam besar. */
+private fun taskTimeIn(time: String, tzLabel: String): String {
+    val (hour, minute) = time.split(":").map { it.toInt() }
+    val at = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, hour)
+        set(Calendar.MINUTE, minute)
+    }.time
+    return hmIn(tzLabel, at)
+}
 
 /** Dashboard "Fokus": jam, ringkasan screentime, tugas terdekat (spek frontend layar 1). */
 @Composable
@@ -88,14 +104,10 @@ fun DashboardScreen(hasUsageAccess: Boolean, onRecheckPermission: () -> Unit) {
     val nowHm = remember(now) { SimpleDateFormat("HH:mm", Locale.US).format(Date(now)) }
     val prefs = remember { context.getSharedPreferences("reality_check", Context.MODE_PRIVATE) }
     var tzLabel by remember { mutableStateOf(prefs.getString("tz_label", "WIB")!!) }
-    val clockHm = remember(now, tzLabel) {
-        SimpleDateFormat("HH:mm", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone(TZ_IDS.getValue(tzLabel))
-        }.format(Date(now))
-    }
+    val clockHm = remember(now, tzLabel) { hmIn(tzLabel, Date(now)) }
     // Task belum-selesai paling awal — yang sudah lewat jamnya tetap tampil sampai ditandai Selesai
     val nextTask = tasks.firstOrNull { !it.isCompleted }
-    val isOverdue = nextTask != null && nextTask.time <= nowHm
+    val isOverdue = nextTask != null && nextTask.time < nowHm
 
     Column(
         Modifier
@@ -157,9 +169,11 @@ fun DashboardScreen(hasUsageAccess: Boolean, onRecheckPermission: () -> Unit) {
                     .isIgnoringBatteryOptimizations(context.packageName)
             )
         }
-        LaunchedEffect(now) {
+        // Cek saat kembali ke app supaya peringatan langsung hilang setelah dialog disetujui
+        LifecycleResumeEffect(Unit) {
             batteryExempt = context.getSystemService(PowerManager::class.java)
                 .isIgnoringBatteryOptimizations(context.packageName)
+            onPauseOrDispose { }
         }
         if (!batteryExempt) {
             Column(Modifier.fillMaxWidth().border(1.dp, BorderGray).padding(16.dp)) {
@@ -250,7 +264,7 @@ fun DashboardScreen(hasUsageAccess: Boolean, onRecheckPermission: () -> Unit) {
                 Text(nextTask.title, color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "🕐 ${nextTask.time} $tzLabel",
+                    "🕐 ${taskTimeIn(nextTask.time, tzLabel)} $tzLabel",
                     color = BackgroundPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.background(TextPrimary).padding(horizontal = 10.dp, vertical = 4.dp)
                 )

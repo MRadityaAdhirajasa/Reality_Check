@@ -51,7 +51,7 @@ class MainActivity : ComponentActivity() {
             requestNotifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
         RoutineAlarms.ensureChannel(this)
-        RoutineAlarms.scheduleRecaps(this)
+        lifecycleScope.launch { RoutineAlarms.scheduleAll(this@MainActivity) }
         ResetWorker.schedule(this)
         TrackingWatchdogWorker.schedule(this)
         startTrackingIfNeeded()
@@ -78,6 +78,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        lifecycleScope.launch { ensureDailyReset(this@MainActivity) }
     }
 
     private fun startTrackingIfNeeded() {

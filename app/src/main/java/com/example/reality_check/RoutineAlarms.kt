@@ -11,6 +11,7 @@ import android.content.Intent
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.text.format.DateUtils
 import androidx.core.content.getSystemService
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -48,14 +49,81 @@ object RoutineAlarms {
         }
     }
 
+    /**
+     * Jadwalkan semua alarm tugas + rekap. Idempoten. Restart, force-stop, dan pergantian zona
+     * waktu mengubah atau menghapus alarm milik app, jadi dipanggil saat kejadian itu dan tiap
+     * app dibuka.
+     */
+    suspend fun scheduleAll(context: Context) {
+        AppDb.get(context).routineDao().allTasks().forEach {
+            schedule(context, it)
+            restoreSnooze(context, it.id)
+        }
+        scheduleRecaps(context)
+    }
+
     fun cancel(context: Context, taskId: Int) {
         context.getSystemService<AlarmManager>()!!.cancel(alarmIntent(context, taskId))
     }
 
-    /** Snooze fase 4: bunyikan ulang +5 menit kalau task belum "Selesai", maksimal [MAX_SNOOZE]x. */
+    /** URI alarm tugas: identitas di layar alarm, AlarmRinger, dan PendingIntent-nya. */
+    fun taskAlarmUri(taskId: Int) = "realitycheck://task/$taskId"
+
+    /** Intent "tugas selesai", dikirim ke AlarmReceiver dari semua jalur: notif, layar alarm, app. */
+    fun doneIntent(context: Context, taskId: Int): Intent =
+        Intent(context, AlarmReceiver::class.java)
+            .setAction(AlarmReceiver.ACTION_DONE)
+            .putExtra(AlarmReceiver.EXTRA_TASK_ID, taskId)
+
+    /** Tutup notif tugas dan hentikan bunyinya; snooze yang menunggu tidak disentuh. */
+    fun dismiss(context: Context, taskId: Int) {
+        AlarmRinger.stop(taskAlarmUri(taskId))
+        context.getSystemService<NotificationManager>()!!.cancel(AlarmReceiver.NOTIF_BASE_ID + taskId)
+    }
+
+    /** Tugas selesai atau dihapus: tutup alarmnya sekaligus batalkan snooze. */
+    fun finish(context: Context, taskId: Int) {
+        dismiss(context, taskId)
+        context.getSystemService<AlarmManager>()!!.cancel(snoozeIntent(context, taskId, 0))
+        clearSnooze(context, taskId)
+    }
+
+    /**
+     * Snooze fase 4: bunyikan ulang 5 menit dari sekarang kalau task belum "Selesai", maksimal
+     * [MAX_SNOOZE]x. Memanggil lagi menggantikan jadwal sebelumnya, jadi tombol Tunda dihitung
+     * dari saat ditekan.
+     */
     fun scheduleSnooze(context: Context, taskId: Int, snoozeCount: Int) {
+        armSnooze(context, taskId, snoozeCount, System.currentTimeMillis() + SNOOZE_INTERVAL_MS)
+    }
+
+    private fun armSnooze(context: Context, taskId: Int, snoozeCount: Int, at: Long) {
         val am = context.getSystemService<AlarmManager>()!!
-        val pi = PendingIntent.getBroadcast(
+        val pi = snoozeIntent(context, taskId, snoozeCount)
+        if (canScheduleExact(context)) {
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        } else {
+            am.set(AlarmManager.RTC_WAKEUP, at, pi)
+        }
+        prefs(context).edit().putString(snoozeKey(taskId), "$at:$snoozeCount").apply()
+    }
+
+    fun clearSnooze(context: Context, taskId: Int) {
+        prefs(context).edit().remove(snoozeKey(taskId)).apply()
+    }
+
+    /** Snooze yang menunggu ikut hilang saat restart/force-stop; yang masih milik hari ini dipasang lagi. */
+    private fun restoreSnooze(context: Context, taskId: Int) {
+        val (at, count) = prefs(context).getString(snoozeKey(taskId), null)
+            ?.split(":")?.map { it.toLong() } ?: return
+        if (DateUtils.isToday(at)) armSnooze(context, taskId, count.toInt(), at)
+        else clearSnooze(context, taskId)
+    }
+
+    private fun snoozeKey(taskId: Int) = "snooze_$taskId"
+
+    private fun snoozeIntent(context: Context, taskId: Int, snoozeCount: Int): PendingIntent =
+        PendingIntent.getBroadcast(
             context,
             SNOOZE_REQUEST_BASE + taskId, // request code beda dari alarm harian agar tidak saling timpa
             Intent(context, AlarmReceiver::class.java)
@@ -64,13 +132,6 @@ object RoutineAlarms {
                 .putExtra(AlarmReceiver.EXTRA_SNOOZE_COUNT, snoozeCount),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val at = System.currentTimeMillis() + SNOOZE_INTERVAL_MS
-        if (canScheduleExact(context)) {
-            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
-        } else {
-            am.set(AlarmManager.RTC_WAKEUP, at, pi)
-        }
-    }
 
     const val MAX_SNOOZE = 3
     private const val SNOOZE_INTERVAL_MS = 5 * 60_000L
@@ -184,9 +245,10 @@ class AlarmReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 if (intent.action == ACTION_STOP_RINGER) {
-                    AlarmRinger.stop() // swipe notif mana pun = bunyi berhenti
+                    AlarmRinger.stop(intent.dataString) // swipe notif = bunyi alarm itu berhenti
                     return@launch
                 }
+                ensureDailyReset(context) // status selesai yang dibaca di bawah pasti milik hari ini
                 val dao = AppDb.get(context).routineDao()
                 if (intent.action == ACTION_RECAP) {
                     handleRecap(context, dao, intent.getIntExtra(EXTRA_RECAP_INDEX, 0))
@@ -194,32 +256,30 @@ class AlarmReceiver : BroadcastReceiver() {
                 }
                 val taskId = intent.getIntExtra(EXTRA_TASK_ID, -1)
                 if (taskId == -1) return@launch
-                val task = dao.byId(taskId) ?: return@launch
                 when (intent.action) {
                     ACTION_FIRE -> {
+                        val task = dao.byId(taskId) ?: return@launch
                         val snoozeCount = intent.getIntExtra(EXTRA_SNOOZE_COUNT, 0)
-                        if (snoozeCount == 0) {
-                            // Alarm harian: hari baru, reset status selesai + jadwalkan kejadian berikutnya
-                            dao.update(task.copy(isCompleted = false))
-                            RoutineAlarms.schedule(context, task)
-                        } else if (task.isCompleted) {
-                            return@launch // sudah selesai, snooze berhenti sendiri
-                        }
+                        if (snoozeCount == 0) RoutineAlarms.schedule(context, task) // kejadian berikutnya
+                        RoutineAlarms.clearSnooze(context, taskId)
+                        if (task.isCompleted) return@launch // sudah selesai hari ini, termasuk dicentang lebih awal
                         RoutineAlarms.ensureChannel(context)
-                        notify(context, task, showSnoozeHint = snoozeCount < RoutineAlarms.MAX_SNOOZE)
+                        notify(context, task, snoozeCount)
                         if (snoozeCount < RoutineAlarms.MAX_SNOOZE) {
                             RoutineAlarms.scheduleSnooze(context, task.id, snoozeCount + 1)
                         }
                     }
                     ACTION_DONE -> {
-                        AlarmRinger.stop()
-                        dao.update(task.copy(isCompleted = true))
-                        context.getSystemService<NotificationManager>()!!.cancel(NOTIF_BASE_ID + taskId)
+                        // Juga dipakai saat tugas dihapus: alarm dan rekap tetap dibereskan
+                        RoutineAlarms.finish(context, taskId)
+                        dao.byId(taskId)?.let { dao.update(it.copy(isCompleted = true)) }
+                        refreshRecap(context, dao)
                     }
                     ACTION_SNOOZE_DISMISS -> {
-                        // Tombol "Tunda 5 Menit": tutup notif; bunyi ulang sudah terjadwal otomatis
-                        AlarmRinger.stop()
-                        context.getSystemService<NotificationManager>()!!.cancel(NOTIF_BASE_ID + taskId)
+                        RoutineAlarms.dismiss(context, taskId)
+                        if (dao.byId(taskId) != null) {
+                            RoutineAlarms.scheduleSnooze(context, taskId, intent.getIntExtra(EXTRA_SNOOZE_COUNT, 1))
+                        }
                     }
                 }
             } finally {
@@ -228,41 +288,62 @@ class AlarmReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun stopRingerOnDismiss(context: Context): PendingIntent =
+    private fun stopRingerOnDismiss(context: Context, alarmUri: String): PendingIntent =
         PendingIntent.getBroadcast(
             context, STOP_RINGER_REQUEST,
-            Intent(context, AlarmReceiver::class.java).setAction(ACTION_STOP_RINGER),
+            Intent(context, AlarmReceiver::class.java)
+                .setAction(ACTION_STOP_RINGER)
+                .setData(Uri.parse(alarmUri)),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-    /** Rekap checkpoint: tagih task hari ini yang sudah lewat jamnya tapi belum selesai. */
-    private suspend fun handleRecap(context: Context, dao: RoutineDao, index: Int) {
+    /** Tugas hari ini yang sudah lewat jamnya tapi belum selesai. */
+    private suspend fun overdueToday(dao: RoutineDao): List<RoutineTask> {
         val dow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
         val todayType =
             if (dow == Calendar.SATURDAY || dow == Calendar.SUNDAY) DayType.WEEKEND
             else DayType.WEEKDAY
         val nowHm = SimpleDateFormat("HH:mm", Locale.US).format(Date())
-        val overdue = dao.tasksFor(todayType).first()
-            .filter { !it.isCompleted && it.time <= nowHm }
-        if (overdue.isNotEmpty()) notifyRecap(context, overdue)
+        // "<": tugas yang jamnya tepat sekarang sedang berbunyi, belum terlewat
+        return dao.tasksFor(todayType).first().filter { !it.isCompleted && it.time < nowHm }
+    }
+
+    /** Rekap checkpoint: tagih task yang terlewat. */
+    private suspend fun handleRecap(context: Context, dao: RoutineDao, index: Int) {
+        val overdue = overdueToday(dao)
+        if (overdue.isNotEmpty()) notifyRecap(context, overdue, alert = true)
         RoutineAlarms.scheduleRecap(context, index) // checkpoint yang sama besok
     }
 
-    private fun notifyRecap(context: Context, tasks: List<RoutineTask>) {
+    /** Notif rekap yang masih tampil mengikuti tugas yang baru selesai atau dihapus. */
+    private suspend fun refreshRecap(context: Context, dao: RoutineDao) {
+        val nm = context.getSystemService<NotificationManager>()!!
+        if (nm.activeNotifications.none { it.id == NOTIF_RECAP_ID }) return
+        val overdue = overdueToday(dao)
+        if (overdue.isNotEmpty()) {
+            notifyRecap(context, overdue, alert = false)
+        } else {
+            AlarmRinger.stop(RECAP_ALARM_URI)
+            nm.cancel(NOTIF_RECAP_ID)
+        }
+    }
+
+    /** [alert] false: hanya perbarui isi, tanpa bunyi, heads-up, atau layar penuh. */
+    private fun notifyRecap(context: Context, tasks: List<RoutineTask>, alert: Boolean) {
         val title = "${tasks.size} tugas belum selesai"
         val body = tasks.joinToString(", ") { "${it.time} ${it.title}" }
         val openApp = PendingIntent.getActivity(
             context, NOTIF_RECAP_ID, Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val alarm = Intent(context, AlarmActivity::class.java)
+            .setData(Uri.parse(RECAP_ALARM_URI))
+            .putExtra(AlarmActivity.EXTRA_TYPE, AlarmActivity.TYPE_RECAP)
+            .putExtra(AlarmActivity.EXTRA_TITLE, title)
+            .putExtra(AlarmActivity.EXTRA_MESSAGE, body)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val fullScreen = PendingIntent.getActivity(
-            context, RECAP_FSI_REQUEST,
-            Intent(context, AlarmActivity::class.java)
-                .setData(android.net.Uri.parse("realitycheck://recap"))
-                .putExtra(AlarmActivity.EXTRA_TYPE, AlarmActivity.TYPE_RECAP)
-                .putExtra(AlarmActivity.EXTRA_TITLE, title)
-                .putExtra(AlarmActivity.EXTRA_MESSAGE, body)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            context, RECAP_FSI_REQUEST, alarm,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notif = Notification.Builder(context).apply {
@@ -272,22 +353,27 @@ class AlarmReceiver : BroadcastReceiver() {
             setContentText(body)
             setContentIntent(openApp)
             setAutoCancel(true)
-            setDeleteIntent(stopRingerOnDismiss(context))
-            if (TrackingService.canUseFullScreenIntent(context)) {
+            setOnlyAlertOnce(!alert)
+            setDeleteIntent(stopRingerOnDismiss(context, RECAP_ALARM_URI))
+            if (alert && TrackingService.shouldUseFullScreenIntent(context)) {
                 setFullScreenIntent(fullScreen, true)
             }
         }.build()
         context.getSystemService<NotificationManager>()!!.notify(NOTIF_RECAP_ID, notif)
-        AlarmRinger.start(context, RoutineAlarms.currentSoundUri(context))
+        AlarmActivity.enqueue(alarm)
+        if (alert) AlarmRinger.start(context, RoutineAlarms.currentSoundUri(context), RECAP_ALARM_URI)
     }
 
-    private fun notify(context: Context, task: RoutineTask, showSnoozeHint: Boolean) {
+    private fun notify(context: Context, task: RoutineTask, snoozeCount: Int) {
+        val showSnooze = snoozeCount < RoutineAlarms.MAX_SNOOZE
+        val alarmUri = RoutineAlarms.taskAlarmUri(task.id)
         fun actionIntent(action: String) = PendingIntent.getBroadcast(
             context,
             NOTIF_BASE_ID + task.id,
             Intent(context, AlarmReceiver::class.java)
                 .setAction(action)
-                .putExtra(EXTRA_TASK_ID, task.id),
+                .putExtra(EXTRA_TASK_ID, task.id)
+                .putExtra(EXTRA_SNOOZE_COUNT, snoozeCount + 1),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val openApp = PendingIntent.getActivity(
@@ -299,17 +385,17 @@ class AlarmReceiver : BroadcastReceiver() {
         val title = "Saatnya: ${task.title}"
         val body = task.customMessage ?: task.subtitle ?: "Jadwal ${task.time}"
         // Mode alarm: layar penuh saat layar mati/terkunci, heads-up saat HP sedang dipakai
+        val alarm = Intent(context, AlarmActivity::class.java)
+            .setData(Uri.parse(alarmUri))
+            .putExtra(AlarmActivity.EXTRA_TYPE, AlarmActivity.TYPE_ROUTINE)
+            .putExtra(AlarmActivity.EXTRA_TITLE, title)
+            .putExtra(AlarmActivity.EXTRA_MESSAGE, body)
+            .putExtra(AlarmActivity.EXTRA_TASK_ID, task.id)
+            .putExtra(AlarmActivity.EXTRA_SHOW_SNOOZE, showSnooze)
+            .putExtra(EXTRA_SNOOZE_COUNT, snoozeCount + 1)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val fullScreen = PendingIntent.getActivity(
-            context,
-            FSI_REQUEST_BASE + task.id,
-            Intent(context, AlarmActivity::class.java)
-                .setData(android.net.Uri.parse("realitycheck://task/${task.id}"))
-                .putExtra(AlarmActivity.EXTRA_TYPE, AlarmActivity.TYPE_ROUTINE)
-                .putExtra(AlarmActivity.EXTRA_TITLE, title)
-                .putExtra(AlarmActivity.EXTRA_MESSAGE, body)
-                .putExtra(AlarmActivity.EXTRA_TASK_ID, task.id)
-                .putExtra(AlarmActivity.EXTRA_SHOW_SNOOZE, showSnoozeHint)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            context, FSI_REQUEST_BASE + task.id, alarm,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notif = Notification.Builder(context).apply {
@@ -319,19 +405,20 @@ class AlarmReceiver : BroadcastReceiver() {
             setContentText(body)
             setContentIntent(openApp) // tap body → buka Reality Check
             setAutoCancel(true)
-            setDeleteIntent(stopRingerOnDismiss(context))
-            if (TrackingService.canUseFullScreenIntent(context)) {
+            setDeleteIntent(stopRingerOnDismiss(context, alarmUri))
+            if (TrackingService.shouldUseFullScreenIntent(context)) {
                 setFullScreenIntent(fullScreen, true)
             }
             addAction(Notification.Action.Builder(null, "Selesai", actionIntent(ACTION_DONE)).build())
-            if (showSnoozeHint) {
+            if (showSnooze) {
                 addAction(
                     Notification.Action.Builder(null, "Tunda 5 Menit", actionIntent(ACTION_SNOOZE_DISMISS)).build()
                 )
             }
         }.build()
         context.getSystemService<NotificationManager>()!!.notify(NOTIF_BASE_ID + task.id, notif)
-        AlarmRinger.start(context, RoutineAlarms.currentSoundUri(context))
+        AlarmActivity.enqueue(alarm)
+        AlarmRinger.start(context, RoutineAlarms.currentSoundUri(context), alarmUri)
     }
 
     companion object {
@@ -344,6 +431,7 @@ class AlarmReceiver : BroadcastReceiver() {
         const val EXTRA_SNOOZE_COUNT = "snooze_count"
         const val EXTRA_RECAP_INDEX = "recap_index"
         const val NOTIF_RECAP_ID = 99
+        const val RECAP_ALARM_URI = "realitycheck://recap"
         private const val RECAP_FSI_REQUEST = 500_000
         private const val STOP_RINGER_REQUEST = 600_000
         // Offset supaya tidak tabrakan dengan notif TrackingService (id 1 & 2)

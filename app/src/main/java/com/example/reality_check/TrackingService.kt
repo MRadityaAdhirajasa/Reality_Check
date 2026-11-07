@@ -1,5 +1,6 @@
 package com.example.reality_check
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -13,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -144,10 +146,13 @@ class TrackingService : Service() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val alarmUri = limitAlarmUri(limit.packageName)
         // Swipe notif = bunyi juga berhenti
         val stopOnDismiss = PendingIntent.getBroadcast(
             this, 3,
-            Intent(this, AlarmReceiver::class.java).setAction(AlarmReceiver.ACTION_STOP_RINGER),
+            Intent(this, AlarmReceiver::class.java)
+                .setAction(AlarmReceiver.ACTION_STOP_RINGER)
+                .setData(android.net.Uri.parse(alarmUri)),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val openApp = PendingIntent.getActivity(
@@ -163,15 +168,15 @@ class TrackingService : Service() {
         // Mode alarm: layar penuh saat layar mati/terkunci, heads-up saat HP sedang dipakai.
         // Data uri unik per package supaya PendingIntent antar-app tidak saling menimpa
         // (filterEquals mengabaikan extras).
+        val alarm = Intent(this, AlarmActivity::class.java)
+            .setData(android.net.Uri.parse(alarmUri))
+            .putExtra(AlarmActivity.EXTRA_TYPE, AlarmActivity.TYPE_LIMIT)
+            .putExtra(AlarmActivity.EXTRA_TITLE, title)
+            .putExtra(AlarmActivity.EXTRA_MESSAGE, body)
+            .putExtra(AlarmActivity.EXTRA_LIMIT_PACKAGE, limit.packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val fullScreen = PendingIntent.getActivity(
-            this, limit.packageName.hashCode(),
-            Intent(this, AlarmActivity::class.java)
-                .setData(android.net.Uri.parse("realitycheck://limit/${limit.packageName}"))
-                .putExtra(AlarmActivity.EXTRA_TYPE, AlarmActivity.TYPE_LIMIT)
-                .putExtra(AlarmActivity.EXTRA_TITLE, title)
-                .putExtra(AlarmActivity.EXTRA_MESSAGE, body)
-                .putExtra(AlarmActivity.EXTRA_LIMIT_PACKAGE, limit.packageName)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            this, limit.packageName.hashCode(), alarm,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notif = Notification.Builder(this).apply {
@@ -181,7 +186,7 @@ class TrackingService : Service() {
             setContentText(body)
             setContentIntent(openApp) // tap body → buka Reality Check
             setAutoCancel(true)
-            if (canUseFullScreenIntent(this@TrackingService)) {
+            if (shouldUseFullScreenIntent(this@TrackingService)) {
                 setFullScreenIntent(fullScreen, true)
             }
             setDeleteIntent(stopOnDismiss)
@@ -189,9 +194,11 @@ class TrackingService : Service() {
         }.build()
         getSystemService(NotificationManager::class.java)
             .notify(limit.packageName, NOTIF_ID_LIMIT, notif)
+        AlarmActivity.enqueue(alarm)
         AlarmRinger.start(
             this,
-            android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM)
+            android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM),
+            alarmUri
         )
     }
 
@@ -204,10 +211,19 @@ class TrackingService : Service() {
         private const val NOTIF_ID_TRACKING = 1
         const val NOTIF_ID_LIMIT = 2
 
-        /** Android 14+ bisa mencabut izin full-screen intent; versi lama selalu boleh. */
-        fun canUseFullScreenIntent(context: Context): Boolean =
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
-                context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+        fun limitAlarmUri(packageName: String) = "realitycheck://limit/$packageName"
+
+        /**
+         * Layar penuh hanya saat layar mati/terkunci. Saat HP dipakai, Android hanya menampilkannya
+         * sebagai heads-up yang menempel dan menutupi bagian atas app; tanpa full-screen intent
+         * heads-up menghilang sendiri. Android 14+ juga bisa mencabut izinnya.
+         */
+        fun shouldUseFullScreenIntent(context: Context): Boolean {
+            val inUse = context.getSystemService(PowerManager::class.java).isInteractive &&
+                !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+            return !inUse && (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
+                context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent())
+        }
 
         /** Jalankan service kalau izin usage access ada; dipanggil dari activity. */
         fun startIfPossible(context: Context) {

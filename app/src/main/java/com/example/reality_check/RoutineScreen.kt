@@ -30,6 +30,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -132,7 +133,15 @@ fun RoutineScreen() {
                     task = task,
                     onClick = { editing = task; sheetOpen = true },
                     onToggleDone = {
-                        scope.launch { dao.update(task.copy(isCompleted = !task.isCompleted)) }
+                        if (task.isCompleted) {
+                            scope.launch {
+                                ensureDailyReset(context)
+                                dao.update(task.copy(isCompleted = false))
+                            }
+                        } else {
+                            // Jalur yang sama dengan tombol Selesai: bunyi, notif, snooze, rekap ikut beres
+                            context.sendBroadcast(RoutineAlarms.doneIntent(context, task.id))
+                        }
                     }
                 )
             }
@@ -170,6 +179,7 @@ fun RoutineScreen() {
                 scope.launch {
                     dao.delete(task)
                     RoutineAlarms.cancel(context, task.id)
+                    context.sendBroadcast(RoutineAlarms.doneIntent(context, task.id)) // tutup alarm yang sedang berbunyi
                 }
                 sheetOpen = false
             }
@@ -263,7 +273,11 @@ private fun TaskSheet(
     var message by remember { mutableStateOf(task?.customMessage ?: "") }
     val valid = TIME_PATTERN.matches(time) && title.isNotBlank()
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = BackgroundPrimary) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = BackgroundPrimary,
+    ) {
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
             Text(
                 if (task == null) "Tugas Baru" else "Ubah Tugas",
