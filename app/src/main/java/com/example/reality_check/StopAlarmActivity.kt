@@ -14,8 +14,8 @@ class StopAlarmActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        AlarmRinger.stop()
         intent.getStringExtra(EXTRA_PACKAGE)?.let {
+            AlarmRinger.stop(TrackingService.limitAlarmUri(it))
             getSystemService(NotificationManager::class.java)
                 .cancel(it, TrackingService.NOTIF_ID_LIMIT)
         }

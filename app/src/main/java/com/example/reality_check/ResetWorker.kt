@@ -8,20 +8,36 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+private const val KEY_LAST_RESET_DAY = "last_reset_day"
+private val resetLock = Mutex()
 
 /**
- * Auto-reset harian (fase 3): tiap tengah malam reset status "selesai" semua tugas rutin
- * dan bersihkan penanda "sudah dinotifikasi" screentime.
- * Hitungan menit screentime sendiri tidak perlu direset — selalu di-query "sejak 00:00 hari ini".
+ * Reset status "selesai" semua tugas rutin dan penanda "sudah dinotifikasi" screentime, maksimal
+ * sekali per hari. Hitungan menit screentime tidak perlu direset — selalu di-query sejak 00:00.
+ *
+ * Worker tengah malam bisa telat atau tidak jalan, jadi semua yang membaca atau mengubah status
+ * selesai memanggil ini dulu. Hasilnya centang kemarin tak pernah membisukan alarm hari ini, dan
+ * worker yang telat tak menghapus centang hari ini.
  */
+suspend fun ensureDailyReset(context: Context) = resetLock.withLock {
+    val prefs = context.getSharedPreferences("reality_check", Context.MODE_PRIVATE)
+    val today = todayKey()
+    if (prefs.getString(KEY_LAST_RESET_DAY, null) == today) return@withLock
+    AppDb.get(context).routineDao().resetAllCompleted()
+    prefs.edit().apply {
+        prefs.all.keys.filter { it.startsWith("notified_") }.forEach { remove(it) }
+        putString(KEY_LAST_RESET_DAY, today)
+    }.apply()
+}
+
+/** Auto-reset harian (fase 3), jalur tengah malam untuk [ensureDailyReset]. */
 class ResetWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
-        AppDb.get(applicationContext).routineDao().resetAllCompleted()
-        val prefs = applicationContext.getSharedPreferences("reality_check", Context.MODE_PRIVATE)
-        prefs.edit().apply {
-            prefs.all.keys.filter { it.startsWith("notified_") }.forEach { remove(it) }
-        }.apply()
+        ensureDailyReset(applicationContext)
         return Result.success()
     }
 

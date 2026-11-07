@@ -14,7 +14,7 @@ import android.os.Vibrator
  * Bunyi + getar mode alarm (fase "alarm sungguhan"). Dimiliki proses, bukan channel
  * notifikasi, supaya bunyi tetap jalan baik saat full-screen tampil maupun saat Android
  * menurunkannya jadi heads-up (mis. user sedang aktif memakai HP). Berhenti sendiri
- * setelah [MAX_RING_MS], atau lebih cepat lewat [stop] dari tombol aksi.
+ * setelah [MAX_RING_MS], atau lebih cepat saat semua alarm yang berbunyi sudah ditangani.
  */
 object AlarmRinger {
 
@@ -22,10 +22,14 @@ object AlarmRinger {
     private val handler = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
     private var vibrator: Vibrator? = null
-    private val stopRunnable = Runnable { stop() }
+    // URI alarm yang sedang berbunyi; menangani satu alarm tak boleh membisukan alarm lain
+    private val owners = HashSet<String?>()
+    private val stopRunnable = Runnable { stopAll() }
 
-    fun start(context: Context, soundUri: Uri) {
-        stop() // satu alarm aktif pada satu waktu; pemicu baru menggantikan yang lama
+    @Synchronized
+    fun start(context: Context, soundUri: Uri, owner: String) {
+        release() // satu bunyi pada satu waktu; pemicu baru menggantikan bunyi yang sedang jalan
+        owners += owner
         runCatching {
             player = MediaPlayer().apply {
                 setAudioAttributes(
@@ -52,7 +56,19 @@ object AlarmRinger {
         handler.postDelayed(stopRunnable, MAX_RING_MS)
     }
 
-    fun stop() {
+    @Synchronized
+    fun stop(owner: String?) {
+        owners -= owner
+        if (owners.isEmpty()) release()
+    }
+
+    @Synchronized
+    private fun stopAll() {
+        owners.clear()
+        release()
+    }
+
+    private fun release() {
         handler.removeCallbacks(stopRunnable)
         runCatching {
             player?.stop()
